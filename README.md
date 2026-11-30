@@ -45,10 +45,12 @@ basalt-standalone/
 ├── src/
 │   ├── optical_flow.cpp, imu.cpp, vio_estimator.cpp   # the VIO pipeline
 │   ├── dataset.cpp, config.cpp, eval.cpp, report.cpp  # I/O, evaluation, HTML report
+│   ├── pose_viz.cpp         # 3D pose viewer drawn with OpenCV (bw_vio --viz)
 │   ├── main_vio.cpp         # bw_vio   - runs VIO on a EuRoC sequence
 │   ├── main_eval.cpp        # bw_eval  - evaluates any TUM trajectory against EuRoC groundtruth
 │   └── tests.cpp            # bw_tests - numerical Jacobian checks
-├── config/                  # euroc_config.txt, euroc_ds_calib.txt (values from Basalt)
+├── config/                  # euroc_config.txt, euroc_ds_calib.txt (values from Basalt),
+│                            # viz_config.txt (3D pose viewer: axis lengths / widths, view)
 ├── scripts/
 │   ├── setup_vcpkg.ps1      # installs Eigen + OpenCV with vcpkg
 │   ├── build.ps1            # configures, builds and runs the unit tests
@@ -164,8 +166,29 @@ Each run writes `results\<sequence>_<mode>\` and prints the ATE/RPE summary; `-O
 | `--calib` | `config/euroc_ds_calib.txt` | camera + IMU calibration |
 | `--mono` | off | use the left camera only |
 | `--max-frames` | all | process only the first N frames |
+| `--viz` | off | show the 3D pose viewer while running (see [3D pose viewer](#3d-pose-viewer)) |
+| `--viz-config` | `config/viz_config.txt` | viewer settings (implies `--viz`) |
 
 `bw_eval <groundtruth data.csv> <trajectory_tum.txt>` evaluates any trajectory in TUM format (`t x y z qx qy qz qw`, IMU/body frame) — for example from another VIO system — with the same metrics.
+
+### 3D pose viewer
+
+```powershell
+.\build\Release\bw_vio.exe --dataset dataset\MH_01_easy --viz
+```
+
+`--viz` opens an OpenCV window with a 3D view of the VIO world frame (z up, origin = first IMU pose). It is drawn with plain OpenCV (`cv::projectPoints`, `cv::line`, `cv::putText`), so VTK / `cv::viz` is not needed. It shows:
+
+- **IMU**: the optimized body pose `T_w_i` of the current frame (axis triad), the IMU trajectory and a triad every `history_every` frames;
+- **all cameras**: `T_w_c = T_w_i * T_i_c` for cam0 / cam1 (triad + frustum) and their trajectories;
+- **IMU preintegration**: the poses predicted from the previous optimized state at every IMU sample of the interval (orange path with small triads) and the predicted pose at the new frame (`preint` triad). The overlay shows how far the optimization moved that prediction (mm / deg);
+- keyframes (yellow dots), a ground grid and the world axes.
+
+Axis colors: **X red**, Y green, Z blue. Note that the EuRoC IMU is mounted with x up and z forward, so the IMU triad has its red axis pointing up.
+
+Controls: drag = rotate, mouse wheel or `+` / `-` = zoom, `f` = follow on/off, `r` = reset view, `space` = pause, `q` / `ESC` = close the viewer (VIO continues). When the run ends the view is fitted to the whole trajectory and stays open until `q`.
+
+All sizes are set in `config/viz_config.txt`: `*_axis_length` (m) and `*_axis_width` (px) for the world, IMU, camera, preintegration and history triads, plus the frustum size, grid, view angles / distance, playback speed (`wait_ms`, `draw_every`) and outputs. `save_final_image` writes `pose_viz.png` (whole trajectory) and `save_video` writes `pose_viz.avi` into the output folder. Without a display (or without OpenCV highgui) the window is skipped and the image / video are still written.
 
 ### Outputs (`results/<name>/`)
 
@@ -176,6 +199,7 @@ Each run writes `results\<sequence>_<mode>\` and prints the ATE/RPE summary; `-O
 | `report.html` | self-contained report with accuracy tables, trajectory / error / bias / timing plots (inline SVG) |
 | `report.md` | the same tables in Markdown |
 | `frame_stats.csv` | per frame: timing, tracked points, landmarks, keyframes, LM iterations, position, biases |
+| `pose_viz.png`, `pose_viz.avi` | only with `--viz`: 3D view of the whole trajectory / recording of the viewer |
 
 ## Results on EuRoC MH_01
 

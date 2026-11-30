@@ -3,15 +3,21 @@
 //
 // usage: bw_vio --dataset <EuRoC sequence folder> [--out <dir>] [--config <file>]
 //               [--calib <file>] [--max-frames N] [--name MH_01]
+//               [--viz] [--viz-config <file>]
+//
+// --viz shows a 3D view of the IMU pose, all camera poses and the IMU
+// preintegration while the sequence runs (settings: config/viz_config.txt).
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 
 #include "bw/eval.h"
 #include "bw/optical_flow.h"
+#include "bw/pose_viz.h"
 #include "bw/report.h"
 #include "bw/vio_estimator.h"
 
@@ -52,8 +58,10 @@ int main(int argc, char** argv) {
   std::string dataset_path, out_dir, name;
   std::string config_path = std::string(BW_SOURCE_DIR) + "/config/euroc_config.txt";
   std::string calib_path = std::string(BW_SOURCE_DIR) + "/config/euroc_ds_calib.txt";
+  std::string viz_config_path = std::string(BW_SOURCE_DIR) + "/config/viz_config.txt";
   long max_frames = -1;
   bool mono = false;
+  bool viz_enabled = false;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -64,9 +72,11 @@ int main(int argc, char** argv) {
     else if (a == "--max-frames") max_frames = std::stol(next());
     else if (a == "--name") name = next();
     else if (a == "--mono") mono = true;  // left camera only (monocular VIO)
+    else if (a == "--viz") viz_enabled = true;  // 3D pose viewer
+    else if (a == "--viz-config") { viz_config_path = next(); viz_enabled = true; }
     else {
       std::cerr << "usage: bw_vio --dataset <EuRoC sequence> [--out dir] [--config file] "
-                   "[--calib file] [--max-frames N] [--name MH_01]\n";
+                   "[--calib file] [--max-frames N] [--name MH_01] [--viz] [--viz-config file]\n";
       return 1;
     }
   }
@@ -89,6 +99,16 @@ int main(int argc, char** argv) {
 
   FrameToFrameOpticalFlow flow(config, calib);
   VioEstimator vio(config, calib);
+
+  // optional 3D pose viewer
+  std::unique_ptr<PoseVisualizer> viz;
+  if (viz_enabled) {
+    VizConfig viz_config;
+    if (!viz_config.load(viz_config_path))
+      std::cout << "Using built-in viz config (no " << viz_config_path << ")\n";
+    viz = std::make_unique<PoseVisualizer>(viz_config, out_dir);
+    viz->setCameras(calib);
+  }
 
   const Vec3 accel_cov = calib.discreteAccelNoiseStd().array().square();
   const Vec3 gyro_cov = calib.discreteGyroNoiseStd().array().square();
@@ -128,6 +148,11 @@ int main(int argc, char** argv) {
     OpticalFlowResult::Ptr of = flow.processFrame(t, l, r);
     auto t1 = std::chrono::steady_clock::now();
 
+    // IMU preintegration for the viewer: poses predicted from the previous optimized
+    // state at every IMU sample of the interval (what the estimator uses as prior guess)
+    VizFrame vf;
+    vf.t_ns = t;
+
     if (!vio.initialized()) {
       while (imu_idx < imu.size() && imu[imu_idx].t_ns < t) imu_idx++;
       if (imu_idx >= imu.size()) break;
@@ -135,10 +160,19 @@ int main(int argc, char** argv) {
       vio.measure(of, nullptr);
     } else {
       const NavState& last = vio.lastState();
+      const NavState prev_state = last;  // copy: measure() may remove the old state
       auto meas = std::make_shared<ImuPreintegration>(prev_t, last.bias_gyro, last.bias_accel);
+      auto recordPreint = [&]() {
+        if (!viz) return;
+        NavState pred;
+        meas->predictState(prev_state, vio.gravity(), pred);
+        vf.preint_path.push_back(pred.T_w_i);
+      };
+      if (viz) vf.preint_path.push_back(prev_state.T_w_i);
       while (imu_idx < imu.size() && imu[imu_idx].t_ns <= prev_t) imu_idx++;
       while (imu_idx < imu.size() && imu[imu_idx].t_ns <= t) {
         meas->integrate(calibrated(imu[imu_idx]), accel_cov, gyro_cov);
+        recordPreint();
         imu_idx++;
       }
       if (meas->startT() + meas->dtNs() < t) {
@@ -146,6 +180,13 @@ int main(int argc, char** argv) {
         ImuSample s = calibrated(imu[imu_idx]);
         s.t_ns = t;
         meas->integrate(s, accel_cov, gyro_cov);
+        recordPreint();
+      }
+      if (viz) {
+        NavState pred;
+        meas->predictState(prev_state, vio.gravity(), pred);
+        vf.has_preint = true;
+        vf.T_w_i_preint = pred.T_w_i;
       }
       vio.measure(of, meas);
     }
@@ -158,6 +199,12 @@ int main(int argc, char** argv) {
       break;
     }
     traj.push_back({t, st.T_w_i});
+    if (viz) {
+      vf.T_w_i = st.T_w_i;
+      for (int c = 0; c < calib.num_cams; c++) vf.T_w_c.push_back(st.T_w_i * calib.T_i_c[c]);
+      vf.is_keyframe = vio.stats().is_kf;
+      viz->addFrame(vf);
+    }
     const double of_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     const double vio_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
     const VioStats& vs = vio.stats();
@@ -188,6 +235,8 @@ int main(int argc, char** argv) {
       std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_start).count();
   info.num_frames = traj.size();
   info.num_keyframes = num_kf;
+
+  if (viz) viz->finish();
 
   const std::string traj_file = (fs::path(out_dir) / "trajectory_tum.txt").string();
   saveTum(traj_file, traj);

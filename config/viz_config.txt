@@ -1,0 +1,50 @@
+# 3D pose visualization (bw_vio --viz). All keys optional; "key: value", '#' = comment.
+# Axis colors are fixed: X red, Y green, Z blue.
+# Lengths are in meters (world units), widths in pixels.
+
+# --- axis triads ------------------------------------------------------------
+world_axis_length: 0.5          # world frame at the origin (first IMU pose)
+world_axis_width: 2
+imu_axis_length: 0.30           # current optimized IMU (body) pose T_w_i
+imu_axis_width: 3
+cam_axis_length: 0.20           # current camera poses T_w_c = T_w_i * T_i_c (all cameras)
+cam_axis_width: 2
+preint_axis_length: 0.25        # IMU pose predicted by preintegration at the new frame
+preint_axis_width: 2
+preint_sample_axis_length: 0.08 # triads along the IMU-rate preintegration path
+preint_sample_axis_width: 1
+preint_sample_every: 4          # one triad every N IMU samples (0 = off)
+history_axis_length: 0.10       # triads left behind along the trajectory
+history_axis_width: 1
+history_every: 20               # one history triad every N frames (0 = off)
+history_show_cameras: false     # also leave camera triads in the history
+
+# --- other elements ---------------------------------------------------------
+show_cam_frustum: true
+cam_frustum_depth: 0.15         # m
+trajectory_width: 1             # px
+show_cam_trajectory: true
+preint_history: 30              # past preintegration intervals kept on screen
+preint_path_width: 2            # px
+show_grid: true
+grid_half_size: 10              # m
+grid_step: 1                    # m
+show_labels: true
+show_legend: true
+
+# --- view -------------------------------------------------------------------
+window_width: 1280
+window_height: 800
+view_fov_deg: 60
+view_azimuth_deg: -135          # orbit angle around world z (0 = looking from +x)
+view_elevation_deg: 30
+view_distance: 2.5              # m from the current pose
+view_follow: true               # keep the current pose centered
+
+# --- output -----------------------------------------------------------------
+show_window: true               # interactive window (OpenCV highgui + display)
+wait_ms: 1                      # cv::waitKey per rendered frame (larger = slower playback)
+draw_every: 1                   # render every N frames
+save_video: false               # <out>/pose_viz.avi (OpenCV videoio)
+video_fps: 20
+save_final_image: true          # <out>/pose_viz.png with the whole trajectory

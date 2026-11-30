@@ -1,5 +1,6 @@
 # Basalt-Win: native Windows C++ port of Basalt stereo-inertial odometry.
-# Dependencies: Eigen3, OpenCV (core, imgproc, imgcodecs, features2d), OpenMP (optional).
+# Dependencies: Eigen3, OpenCV (core, imgproc, imgcodecs, features2d, calib3d;
+# optional highgui + videoio for the 3D pose viewer), OpenMP (optional).
 cmake_minimum_required(VERSION 3.20)
 
 # --- Windows: find vcpkg automatically if no toolchain file was given ---------
@@ -31,8 +32,21 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 find_package(Eigen3 CONFIG REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs features2d calib3d
+             OPTIONAL_COMPONENTS highgui videoio)
 find_package(OpenMP)
+# optional OpenCV modules of the 3D pose viewer (bw_vio --viz):
+# highgui = interactive window, videoio = pose_viz.avi
+set(BW_VIZ_DEFS "")
+foreach(_m highgui videoio)
+  string(TOUPPER ${_m} _M)
+  if(TARGET opencv_${_m})
+    list(APPEND BW_VIZ_DEFS BW_HAVE_${_M})
+    message(STATUS "pose viewer: OpenCV ${_m} found")
+  else()
+    message(STATUS "pose viewer: OpenCV ${_m} not found (feature disabled)")
+  endif()
+endforeach()
 
 add_library(bw_core STATIC
   src/config.cpp
@@ -42,7 +56,9 @@ add_library(bw_core STATIC
   src/vio_estimator.cpp
   src/eval.cpp
   src/report.cpp
+  src/pose_viz.cpp
 )
+target_compile_definitions(bw_core PRIVATE ${BW_VIZ_DEFS})
 target_include_directories(bw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(bw_core PUBLIC Eigen3::Eigen ${OpenCV_LIBS})
 target_compile_definitions(bw_core PUBLIC _USE_MATH_DEFINES NOMINMAX
