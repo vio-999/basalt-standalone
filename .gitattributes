@@ -5,3 +5,4 @@
 # generated run outputs: keep them out of GitHub's language statistics
 results/** linguist-generated=true
 docs/** linguist-documentation=true
+*.sh text eol=lf

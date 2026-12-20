@@ -9,7 +9,7 @@
 // usage: bw_imu_only --dataset <EuRoC sequence> [--out dir] [--calib file] [--name N]
 //                    [--init gt|static] [--start S] [--duration S] [--reset-every S]
 //                    [--bias zero|gt|vio <frame_stats.csv>|manual]
-//                    [--bias-gyro gx gy gz] [--bias-accel ax ay az]
+//                    [--bias-gyro gx gy gz] [--bias-accel ax ay az] [--bias-at S]
 //
 //   --init gt        start from the ground-truth pose, velocity (default if GT exists);
 //                    errors are then measured directly in the ground-truth frame
@@ -24,6 +24,9 @@
 //   --bias vio F     VIO-estimated biases at the start time, read from bw_vio's
 //                    frame_stats.csv (frozen)
 //   --bias-gyro / --bias-accel  manual residual biases (implies --bias manual)
+//   --bias-at S      take the gt / vio bias at S seconds after the start of the data
+//                    instead of at the integration start (negative = end of the data,
+//                    e.g. the converged VIO bias); it is still frozen for the whole run
 //
 // The bias passed to the preintegration is the RESIDUAL bias, i.e. what is left
 // after Calibration::calibrateImu has subtracted calib_gyro_bias / calib_accel_bias
@@ -162,12 +165,14 @@ int main(int argc, char** argv) {
   std::string dataset_path, out_dir, name, init = "", bias_mode = "zero", vio_stats;
   std::string calib_path = std::string(BW_SOURCE_DIR) + "/config/euroc_ds_calib.txt";
   double start_s = 0, duration_s = -1, reset_every_s = -1;
+  bool has_bias_at = false;
+  double bias_at_s = 0;
   Vec3 manual_bg = Vec3::Zero(), manual_ba = Vec3::Zero();
   auto usage = []() {
     std::cerr << "usage: bw_imu_only --dataset <EuRoC sequence> [--out dir] [--calib file] [--name N]\n"
                  "       [--init gt|static] [--start S] [--duration S] [--reset-every S]\n"
                  "       [--bias zero|gt|vio <frame_stats.csv>] [--bias-gyro gx gy gz] "
-                 "[--bias-accel ax ay az]\n";
+                 "[--bias-accel ax ay az] [--bias-at S]\n";
   };
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -187,6 +192,7 @@ int main(int argc, char** argv) {
     else if (a == "--start") start_s = std::stod(next());
     else if (a == "--duration") duration_s = std::stod(next());
     else if (a == "--reset-every") reset_every_s = std::stod(next());
+    else if (a == "--bias-at") { bias_at_s = std::stod(next()); has_bias_at = true; }
     else if (a == "--bias") {
       bias_mode = next();
       if (bias_mode == "vio") vio_stats = next();
@@ -228,9 +234,12 @@ int main(int argc, char** argv) {
   }
 
   // --- time range
-  int64_t t0 = imu.front().t_ns;
-  if (!gt.empty()) t0 = std::max(t0, gt.front().t_ns);
-  t0 += static_cast<int64_t>(start_s * 1e9);
+  int64_t t_data0 = imu.front().t_ns, t_data1 = imu.back().t_ns;
+  if (!gt.empty()) {
+    t_data0 = std::max(t_data0, gt.front().t_ns);
+    t_data1 = std::min(t_data1, gt.back().t_ns);
+  }
+  int64_t t0 = t_data0 + static_cast<int64_t>(start_s * 1e9);
   int64_t t_end = imu.back().t_ns;
   if (!gt.empty() && init == "gt") t_end = std::min(t_end, gt.back().t_ns);
   if (duration_s > 0) t_end = std::min(t_end, t0 + static_cast<int64_t>(duration_s * 1e9));
@@ -240,14 +249,17 @@ int main(int argc, char** argv) {
   }
 
   // --- fixed residual biases (never updated)
+  int64_t t_bias = t0;
+  if (has_bias_at)
+    t_bias = bias_at_s < 0 ? t_data1 : std::min(t_data1, t_data0 + static_cast<int64_t>(bias_at_s * 1e9));
   Vec3 bg = Vec3::Zero(), ba = Vec3::Zero();
   if (bias_mode == "gt") {
     GtState g0;
-    if (!interpGt(gt, t0, g0)) { std::cerr << "no ground truth at start time\n"; return 1; }
+    if (!interpGt(gt, t_bias, g0)) { std::cerr << "no ground truth at the bias time\n"; return 1; }
     bg = g0.bg - calib.calib_gyro_bias;
     ba = g0.ba - calib.calib_accel_bias;
   } else if (bias_mode == "vio") {
-    if (!loadVioBias(vio_stats, t0, bg, ba)) {
+    if (!loadVioBias(vio_stats, t_bias, bg, ba)) {
       std::cerr << "cannot read VIO biases from " << vio_stats << "\n";
       return 1;
     }
@@ -268,7 +280,9 @@ int main(int argc, char** argv) {
   };
 
   std::cout << std::fixed << std::setprecision(6) << "IMU-only integration, init " << init
-            << ", bias " << bias_mode << " (fixed)\n  bg = " << bg.transpose()
+            << ", bias " << bias_mode << " (fixed, taken at "
+            << std::setprecision(1) << (t_bias - t_data0) * 1e-9 << " s)" << std::setprecision(6)
+            << "\n  bg = " << bg.transpose()
             << "\n  ba = " << ba.transpose() << "\n  " << (t_end - t0) * 1e-9 << " s from t = "
             << t0 << std::endl;
 

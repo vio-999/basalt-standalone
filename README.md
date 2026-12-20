@@ -56,6 +56,7 @@ basalt-standalone/
 │   ├── setup_vcpkg.ps1      # installs Eigen + OpenCV with vcpkg
 │   ├── build.ps1            # configures, builds and runs the unit tests
 │   ├── run_euroc.ps1        # runs stereo or mono VIO on one EuRoC sequence
+│   ├── build.sh, run_vio.sh, run_imu_only.sh, run_all.sh   # macOS / Linux equivalents
 │   └── make_readme_figure.py
 ├── docs/images/             # README figures
 ├── results/                 # reference runs on MH_01 (trajectory, metrics, reports) + groundtruth
@@ -151,6 +152,18 @@ powershell -ExecutionPolicy Bypass -File scripts\run_euroc.ps1 -Dataset dataset\
 
 Each run writes `results\<sequence>_<mode>\` and prints the ATE/RPE summary; `-Open` opens the HTML report afterwards.
 
+### Quick start (macOS / Linux)
+
+```bash
+brew install cmake eigen opencv@4          # macOS; Homebrew's default "opencv" is 5.x (not supported)
+scripts/run_all.sh ~/Documents/data/MH_03_medium            # build + tests + VIO + IMU-only comparison
+scripts/run_vio.sh ~/Documents/data/MH_03_medium --viz      # VIO only, with the 3D viewer
+scripts/run_imu_only.sh ~/Documents/data/MH_03_medium       # IMU-only: calib / gt / vio biases, frozen
+scripts/run_imu_only.sh ~/Documents/data/MH_03_medium --bias gt --duration 30   # one custom run
+```
+
+The scripts configure and build in `build/` (picking up Homebrew's `opencv@4` automatically), find `mav0/` inside the given folder and write to `results/<sequence>_stereo/` and `results/<sequence>_imu_only_<variant>/`. Without a folder they use `~/Documents/data/MH_03_medium` (or `$BW_DATA`). `run_imu_only.sh` restarts from ground truth every 5 s (`RESET=0` for one run over the whole sequence) and prints a table of the mean drift after 1 s and 5 s for each frozen bias; the `vio` variant uses the converged bias of a previous `run_vio.sh` run.
+
 ### Direct command line
 
 ```powershell
@@ -213,6 +226,7 @@ All sizes are set in `config/viz_config.txt`: `*_axis_length` (m) and `*_axis_wi
 | `--bias vio <frame_stats.csv>` | | biases estimated by `bw_vio` at the start time, frozen |
 | `--bias-gyro gx gy gz`, `--bias-accel ax ay az` | | manual residual biases (after the calibration biases) |
 | `--start S`, `--duration S` | 0, all | time range |
+| `--bias-at S` | start time | take the `gt` / `vio` bias at S s after the start of the data (negative = end, e.g. the converged VIO bias); still frozen for the whole run |
 | `--reset-every S` | off | restart from ground truth every S seconds (needs `--init gt`); biases stay fixed |
 | `--out`, `--calib`, `--name` | `results/<name>_imu_only` | as for `bw_vio` |
 
