@@ -48,6 +48,7 @@ basalt-standalone/
 │   ├── pose_viz.cpp         # 3D pose viewer drawn with OpenCV (bw_vio --viz)
 │   ├── main_vio.cpp         # bw_vio   - runs VIO on a EuRoC sequence
 │   ├── main_eval.cpp        # bw_eval  - evaluates any TUM trajectory against EuRoC groundtruth
+│   ├── main_imu_only.cpp    # bw_imu_only - IMU dead reckoning with fixed biases (no VIO / BA)
 │   └── tests.cpp            # bw_tests - numerical Jacobian checks
 ├── config/                  # euroc_config.txt, euroc_ds_calib.txt (values from Basalt),
 │                            # viz_config.txt (3D pose viewer: axis lengths / widths, view)
@@ -189,6 +190,35 @@ Axis colors: **X red**, Y green, Z blue. Note that the EuRoC IMU is mounted with
 Controls: drag = rotate, mouse wheel or `+` / `-` = zoom, `f` = follow on/off, `r` = reset view, `space` = pause, `q` / `ESC` = close the viewer (VIO continues). When the run ends the view is fitted to the whole trajectory and stays open until `q`.
 
 All sizes are set in `config/viz_config.txt`: `*_axis_length` (m) and `*_axis_width` (px) for the world, IMU, camera, preintegration and history triads, plus the frustum size, grid, view angles / distance, playback speed (`wait_ms`, `draw_every`) and outputs. `save_final_image` writes `pose_viz.png` (whole trajectory) and `save_video` writes `pose_viz.avi` into the output folder. Without a display (or without OpenCV highgui) the window is skipped and the image / video are still written.
+
+### IMU-only integration with fixed biases (`bw_imu_only`)
+
+`bw_imu_only` integrates only the IMU with the same preintegration code as the VIO (`ImuPreintegration::integrate` + `predictState`), but without cameras and without the bias updates done by the bundle adjustment: the biases are chosen once and never change. It shows how fast the IMU alone drifts for a given bias.
+
+```bash
+# start from ground truth, biases = calibration file only (residual bias 0)
+./build/bw_imu_only --dataset dataset/MH_01_easy --duration 30
+# frozen ground-truth biases, restart from ground truth every 5 s (many drift segments)
+./build/bw_imu_only --dataset dataset/MH_01_easy --bias gt --reset-every 5
+# frozen VIO bias estimate at t = 60 s (from a previous bw_vio run)
+./build/bw_imu_only --dataset dataset/MH_01_easy --start 60 --duration 20 \
+    --bias vio results/MH_01_easy/frame_stats.csv
+```
+
+| Option of `bw_imu_only` | Default | Description |
+|---|---|---|
+| `--init gt \| static` | `gt` if ground truth exists | `gt`: start from the ground-truth pose and velocity, errors measured directly in the ground-truth frame. `static`: start at rest like `bw_vio` (roll/pitch from the accelerometer, yaw arbitrary), only the aligned ATE is meaningful |
+| `--bias zero` | ✓ | only the static `calib_*_bias` of the calibration file |
+| `--bias gt` | | EuRoC ground-truth biases at the start time, frozen |
+| `--bias vio <frame_stats.csv>` | | biases estimated by `bw_vio` at the start time, frozen |
+| `--bias-gyro gx gy gz`, `--bias-accel ax ay az` | | manual residual biases (after the calibration biases) |
+| `--start S`, `--duration S` | 0, all | time range |
+| `--reset-every S` | off | restart from ground truth every S seconds (needs `--init gt`); biases stay fixed |
+| `--out`, `--calib`, `--name` | `results/<name>_imu_only` | as for `bw_vio` |
+
+Outputs: `trajectory_tum.txt` (IMU rate), `imu_only_errors.csv` (position / rotation / velocity error vs ground truth for every sample) and `imu_only_summary.txt` (mean error after 0.5, 1, 2, 5, 10, 20, 30, 60 s and the SE3-aligned ATE). Only `imu0/` (and ground truth) are read; images are not needed.
+
+The biases here are **residual** biases, as in the VIO state: what is left after `Calibration::calibrateImu` subtracted `calib_gyro_bias` / `calib_accel_bias`. Ground-truth biases are absolute, so the calibration biases are subtracted from them. Even with the exact bias the error is not zero, because each sample is held constant over its interval (the same scheme as the VIO); on a synthetic 200 Hz test it was ~1 m after 30 s with the true bias and ~70 m with a residual bias of 0.06 m/s².
 
 ### Outputs (`results/<name>/`)
 

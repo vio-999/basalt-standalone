@@ -79,6 +79,9 @@ target_link_libraries(bw_vio PRIVATE bw_core)
 add_executable(bw_eval src/main_eval.cpp)
 target_link_libraries(bw_eval PRIVATE bw_core)
 
+add_executable(bw_imu_only src/main_imu_only.cpp)
+target_link_libraries(bw_imu_only PRIVATE bw_core)
+
 add_executable(bw_tests src/tests.cpp)
 target_link_libraries(bw_tests PRIVATE bw_core)
 
