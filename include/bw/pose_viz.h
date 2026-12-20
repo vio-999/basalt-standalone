@@ -65,6 +65,7 @@ struct VizConfig {
   double view_elevation_deg = 30;
   double view_distance = 2.5;       // m
   bool view_follow = true;          // keep the current pose centered
+  double view_move_step = 0.05;     // WASD / E C: move per key press, fraction of view distance
 
   // --- output
   bool show_window = true;          // needs OpenCV highgui and a display
@@ -106,6 +107,9 @@ class PoseVisualizer {
 
   // Render the current scene with the current view into a BGR image.
   cv::Mat render();
+  // Apply a viewer key (as from cv::waitKey): W/S/A/D/E/C move (Shift = 5x), f follow,
+  // r reset, + / - zoom, space pause. Returns false for q / ESC (close).
+  bool handleKey(int key);
 
  private:
   struct Impl;

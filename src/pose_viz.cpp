@@ -1,6 +1,7 @@
 #include "bw/pose_viz.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -69,6 +70,7 @@ bool VizConfig::load(const std::string& path) {
   VIZ_READ_D(view_elevation_deg);
   VIZ_READ_D(view_distance);
   VIZ_READ_B(view_follow);
+  VIZ_READ_D(view_move_step);
   VIZ_READ_B(show_window);
   VIZ_READ_I(wait_ms);
   VIZ_READ_I(draw_every);
@@ -157,6 +159,43 @@ struct PoseVisualizer::Impl {
     el = cfg.view_elevation_deg;
     dist = cfg.view_distance;
     follow = cfg.view_follow;
+    if (have_last) target = last.T_w_i.t;
+  }
+
+  // Free camera movement (WASD + E/C): moves the orbit center, view direction kept.
+  // One press moves view_move_step * view distance; uppercase (Shift) moves 5x.
+  // Returns true if the key was a movement key.
+  bool moveKey(int key) {
+    const char k = static_cast<char>(std::tolower(key));
+    if (k != 'w' && k != 's' && k != 'a' && k != 'd' && k != 'e' && k != 'c') return false;
+    const double a = az * M_PI / 180.0;
+    const Vec3 fwd(-std::cos(a), -std::sin(a), 0);  // viewing direction, kept level
+    const Vec3 right(-std::sin(a), std::cos(a), 0);
+    Vec3 dir = Vec3::Zero();
+    if (k == 'w') dir = fwd;
+    if (k == 's') dir = -fwd;
+    if (k == 'd') dir = right;
+    if (k == 'a') dir = -right;
+    if (k == 'e') dir = Vec3::UnitZ();
+    if (k == 'c') dir = -Vec3::UnitZ();
+    const double fast = std::isupper(key) ? 5.0 : 1.0;
+    follow = false;  // otherwise the view snaps back to the current pose
+    target += fast * cfg.view_move_step * std::max(dist, 0.1) * dir;
+    return true;
+  }
+
+  // returns false if the window should close
+  bool handleKey(int key) {
+    if (key < 0) return true;
+    key &= 0xFF;
+    if (key == 'q' || key == 27) return false;
+    if (moveKey(key)) return true;
+    if (key == 'f') follow = !follow;
+    if (key == 'r') resetView();
+    if (key == '+' || key == '=') dist *= 0.8;
+    if (key == '-' || key == '_') dist *= 1.25;
+    if (key == ' ') paused = !paused;
+    return true;
   }
 
   // Fit the view to the whole IMU trajectory (used for the final image).
@@ -435,10 +474,13 @@ struct PoseVisualizer::Impl {
       if (!keyframes.empty()) entry(kKeyframe, "keyframe", true);
     }
     if (window_open) {
-      text("drag: rotate   wheel / + -: zoom   f: follow" + std::string(follow ? " (on)" : " (off)") +
-               "   r: reset   space: pause   q: close",
-           {12, img.rows - 12}, cv::Scalar(160, 160, 160), 0.45);
-      if (paused) text("PAUSED", {12, img.rows - 34}, kPreint, 0.6);
+      const cv::Scalar help(160, 160, 160);
+      text("W/S A/D: move   E/C: up/down   (Shift: 5x)   drag: rotate   wheel / + -: zoom",
+           {12, img.rows - 32}, help, 0.45);
+      text("f: follow" + std::string(follow ? " (on)" : " (off)") +
+               "   r: reset view   space: pause   q / ESC: close",
+           {12, img.rows - 12}, help, 0.45);
+      if (paused) text("PAUSED", {12, img.rows - 54}, kPreint, 0.6);
     }
   }
 
@@ -459,19 +501,6 @@ struct PoseVisualizer::Impl {
     } else if (event == cv::EVENT_MOUSEWHEEL) {
       self->dist *= cv::getMouseWheelDelta(flags) > 0 ? 0.9 : 1.1;
     }
-  }
-
-  // returns false if the window should close
-  bool handleKey(int key) {
-    if (key < 0) return true;
-    key &= 0xFF;
-    if (key == 'q' || key == 27) return false;
-    if (key == 'f') follow = !follow;
-    if (key == 'r') resetView();
-    if (key == '+' || key == '=') dist *= 0.8;
-    if (key == '-' || key == '_') dist *= 1.25;
-    if (key == ' ') paused = !paused;
-    return true;
   }
 
   bool windowVisible() const {
@@ -592,6 +621,8 @@ bool PoseVisualizer::addFrame(const VizFrame& f) {
 }
 
 cv::Mat PoseVisualizer::render() { return impl_->render(); }
+
+bool PoseVisualizer::handleKey(int key) { return impl_->handleKey(key); }
 
 void PoseVisualizer::finish() {
   Impl& s = *impl_;

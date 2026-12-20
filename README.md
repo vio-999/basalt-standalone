@@ -201,7 +201,7 @@ The scripts configure and build in `build/` (picking up Homebrew's `opencv@4` au
 
 Axis colors: **X red**, Y green, Z blue. Note that the EuRoC IMU is mounted with x up and z forward, so the IMU triad has its red axis pointing up.
 
-Controls: drag = rotate, mouse wheel or `+` / `-` = zoom, `f` = follow on/off, `r` = reset view, `space` = pause, `q` / `ESC` = close the viewer (VIO continues). When the run ends the view is fitted to the whole trajectory and stays open until `q`.
+Controls: `W` / `S` = move forward / back (level, along the viewing direction), `A` / `D` = move left / right, `E` / `C` = move up / down (hold Shift for 5× steps; one step = `view_move_step` × view distance), drag = rotate around the current view center, mouse wheel or `+` / `-` = zoom, `f` = follow the current pose on/off (moving switches it off), `r` = reset the view to the current pose, `space` = pause, `q` / `ESC` = close the viewer (VIO continues). When the run ends the view is fitted to the whole trajectory and stays open until `q`.
 
 All sizes are set in `config/viz_config.txt`: `*_axis_length` (m) and `*_axis_width` (px) for the world, IMU, camera, preintegration and history triads, plus the frustum size, grid, view angles / distance, playback speed (`wait_ms`, `draw_every`) and outputs. `save_final_image` writes `pose_viz.png` (whole trajectory) and `save_video` writes `pose_viz.avi` into the output folder. Without a display (or without OpenCV highgui) the window is skipped and the image / video are still written.
 

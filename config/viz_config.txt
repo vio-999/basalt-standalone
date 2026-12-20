@@ -40,6 +40,7 @@ view_azimuth_deg: -135          # orbit angle around world z (0 = looking from +
 view_elevation_deg: 30
 view_distance: 2.5              # m from the current pose
 view_follow: true               # keep the current pose centered
+view_move_step: 0.05            # W/S A/D, E/C: move per key press (fraction of view distance, Shift = 5x)
 
 # --- output -----------------------------------------------------------------
 show_window: true               # interactive window (OpenCV highgui + display)
