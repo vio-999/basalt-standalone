@@ -160,6 +160,7 @@ scripts/run_all.sh ~/Documents/data/MH_03_medium            # build + tests + VI
 scripts/run_vio.sh ~/Documents/data/MH_03_medium --viz      # VIO only, with the 3D viewer
 scripts/run_imu_only.sh ~/Documents/data/MH_03_medium       # IMU-only: calib / gt / vio biases, frozen
 scripts/run_imu_only.sh ~/Documents/data/MH_03_medium --bias gt --duration 30   # one custom run
+scripts/run_imu_only.sh ~/Documents/data/MH_03_medium --bias gt --duration 30 --viz   # ... with the 3D viewer
 ```
 
 The scripts configure and build in `build/` (picking up Homebrew's `opencv@4` automatically), find `mav0/` inside the given folder and write to `results/<sequence>_stereo/` and `results/<sequence>_imu_only_<variant>/`. Without a folder they use `~/Documents/data/MH_03_medium` (or `$BW_DATA`). `run_imu_only.sh` restarts from ground truth every 5 s (`RESET=0` for one run over the whole sequence) and prints a table of the mean drift after 1 s and 5 s for each frozen bias; the `vio` variant uses the converged bias of a previous `run_vio.sh` run.
@@ -228,6 +229,8 @@ All sizes are set in `config/viz_config.txt`: `*_axis_length` (m) and `*_axis_wi
 | `--start S`, `--duration S` | 0, all | time range |
 | `--bias-at S` | start time | take the `gt` / `vio` bias at S s after the start of the data (negative = end, e.g. the converged VIO bias); still frozen for the whole run |
 | `--reset-every S` | off | restart from ground truth every S seconds (needs `--init gt`); biases stay fixed |
+| `--viz` | off | 3D view of the IMU frame in the world frame only (IMU triad + trajectory, world axes, grid; no cameras); the trajectory is not connected across `--reset-every` restarts |
+| `--viz-config`, `--viz-rate HZ` | `config/viz_config.txt`, 20 | viewer settings (same file as `bw_vio`; camera items are ignored) and poses drawn per second |
 | `--out`, `--calib`, `--name` | `results/<name>_imu_only` | as for `bw_vio` |
 
 Outputs: `trajectory_tum.txt` (IMU rate), `imu_only_errors.csv` (position / rotation / velocity error vs ground truth for every sample) and `imu_only_summary.txt` (mean error after 0.5, 1, 2, 5, 10, 20, 30, 60 s and the SE3-aligned ATE). Only `imu0/` (and ground truth) are read; images are not needed.

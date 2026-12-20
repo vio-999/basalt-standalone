@@ -86,6 +86,7 @@ struct VizFrame {
   SE3 T_w_i_preint;              // IMU pose predicted by preintegration at t_ns
   std::vector<SE3> preint_path;  // predicted IMU poses at every IMU sample of the interval
   bool is_keyframe = false;
+  bool break_trajectory = false;  // do not connect this pose to the previous one (e.g. a reset)
 };
 
 class PoseVisualizer {

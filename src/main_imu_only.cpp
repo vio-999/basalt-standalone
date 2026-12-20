@@ -10,6 +10,7 @@
 //                    [--init gt|static] [--start S] [--duration S] [--reset-every S]
 //                    [--bias zero|gt|vio <frame_stats.csv>|manual]
 //                    [--bias-gyro gx gy gz] [--bias-accel ax ay az] [--bias-at S]
+//                    [--viz] [--viz-config file] [--viz-rate HZ]
 //
 //   --init gt        start from the ground-truth pose, velocity (default if GT exists);
 //                    errors are then measured directly in the ground-truth frame
@@ -27,6 +28,10 @@
 //   --bias-at S      take the gt / vio bias at S seconds after the start of the data
 //                    instead of at the integration start (negative = end of the data,
 //                    e.g. the converged VIO bias); it is still frozen for the whole run
+//   --viz            3D view of the IMU frame in the world frame only (IMU triad +
+//                    trajectory, world axes, grid; no cameras). Settings from
+//                    config/viz_config.txt (or --viz-config); --viz-rate sets how many
+//                    poses per second are drawn (default 20, the IMU runs at 200 Hz)
 //
 // The bias passed to the preintegration is the RESIDUAL bias, i.e. what is left
 // after Calibration::calibrateImu has subtracted calib_gyro_bias / calib_accel_bias
@@ -41,12 +46,14 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 
 #include "bw/config.h"
 #include "bw/dataset.h"
 #include "bw/eval.h"
 #include "bw/imu.h"
+#include "bw/pose_viz.h"
 
 using namespace bw;
 namespace fs = std::filesystem;
@@ -166,13 +173,17 @@ int main(int argc, char** argv) {
   std::string calib_path = std::string(BW_SOURCE_DIR) + "/config/euroc_ds_calib.txt";
   double start_s = 0, duration_s = -1, reset_every_s = -1;
   bool has_bias_at = false;
+  bool viz_enabled = false;
+  double viz_rate_hz = 20;
+  std::string viz_config_path = std::string(BW_SOURCE_DIR) + "/config/viz_config.txt";
   double bias_at_s = 0;
   Vec3 manual_bg = Vec3::Zero(), manual_ba = Vec3::Zero();
   auto usage = []() {
     std::cerr << "usage: bw_imu_only --dataset <EuRoC sequence> [--out dir] [--calib file] [--name N]\n"
                  "       [--init gt|static] [--start S] [--duration S] [--reset-every S]\n"
                  "       [--bias zero|gt|vio <frame_stats.csv>] [--bias-gyro gx gy gz] "
-                 "[--bias-accel ax ay az] [--bias-at S]\n";
+                 "[--bias-accel ax ay az] [--bias-at S]\n"
+                 "       [--viz] [--viz-config file] [--viz-rate HZ]\n";
   };
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -193,6 +204,9 @@ int main(int argc, char** argv) {
     else if (a == "--duration") duration_s = std::stod(next());
     else if (a == "--reset-every") reset_every_s = std::stod(next());
     else if (a == "--bias-at") { bias_at_s = std::stod(next()); has_bias_at = true; }
+    else if (a == "--viz") viz_enabled = true;
+    else if (a == "--viz-config") { viz_config_path = next(); viz_enabled = true; }
+    else if (a == "--viz-rate") { viz_rate_hz = std::stod(next()); viz_enabled = true; }
     else if (a == "--bias") {
       bias_mode = next();
       if (bias_mode == "vio") vio_stats = next();
@@ -286,6 +300,29 @@ int main(int argc, char** argv) {
             << "\n  ba = " << ba.transpose() << "\n  " << (t_end - t0) * 1e-9 << " s from t = "
             << t0 << std::endl;
 
+  // --- optional viewer: IMU frame in the world frame only (no cameras, no preintegration)
+  std::unique_ptr<PoseVisualizer> viz;
+  if (viz_enabled) {
+    VizConfig vc;
+    if (!vc.load(viz_config_path))
+      std::cout << "Using built-in viz config (no " << viz_config_path << ")\n";
+    vc.show_cam_trajectory = false;
+    vc.show_cam_frustum = false;
+    viz = std::make_unique<PoseVisualizer>(vc, out_dir);
+  }
+  const int64_t viz_step_ns = viz_rate_hz > 0 ? static_cast<int64_t>(1e9 / viz_rate_hz) : 0;
+  int64_t viz_last_ns = 0;
+  auto vizPose = [&](const NavState& st, bool new_segment) {
+    if (!viz) return;
+    if (!new_segment && st.t_ns - viz_last_ns < viz_step_ns) return;
+    VizFrame f;
+    f.t_ns = st.t_ns;
+    f.T_w_i = st.T_w_i;  // T_w_c stays empty: only the IMU frame is drawn
+    f.break_trajectory = new_segment;
+    viz->addFrame(f);
+    viz_last_ns = st.t_ns;
+  };
+
   // --- integrate segment by segment
   const int64_t seg_ns = reset_every_s > 0 ? static_cast<int64_t>(reset_every_s * 1e9) : (t_end - t0);
   std::vector<GtPose> traj;
@@ -325,6 +362,7 @@ int main(int argc, char** argv) {
     s.bias_gyro = bg;
     s.bias_accel = ba;
     traj.push_back({s.t_ns, s.T_w_i});
+    vizPose(s, true);
 
     while (idx < imu.size() && imu[idx].t_ns <= ts) idx++;
     size_t mark = 0;
@@ -339,6 +377,7 @@ int main(int argc, char** argv) {
       s = next;  // biases are copied unchanged
       idx++;
       traj.push_back({s.t_ns, s.T_w_i});
+      vizPose(s, false);
 
       const double el = (s.t_ns - ts) * 1e-9;
       GtState gs;
@@ -398,5 +437,6 @@ int main(int argc, char** argv) {
   std::cout << "\n" << sum.str() << "\nTrajectory: " << traj_file << "\nErrors: "
             << (fs::path(out_dir) / "imu_only_errors.csv").string() << std::endl;
   std::ofstream((fs::path(out_dir) / "imu_only_summary.txt").string()) << sum.str();
+  if (viz) viz->finish();  // pose_viz.png; an open window stays until q / ESC
   return 0;
 }

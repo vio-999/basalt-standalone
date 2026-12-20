@@ -125,6 +125,7 @@ struct PoseVisualizer::Impl {
 
   // history
   std::vector<Vec3> traj_imu;
+  std::vector<bool> traj_break;  // true: no line from the previous pose to this one
   std::vector<std::vector<Vec3>> traj_cam;
   std::vector<Vec3> keyframes;
   std::vector<SE3> hist_imu;
@@ -215,8 +216,9 @@ struct PoseVisualizer::Impl {
     addTriad(segs, SE3(), cfg.world_axis_length, cfg.world_axis_width);
     if (cfg.show_labels) labels.push_back({Vec3::Zero(), "world", kText});
 
-    // trajectories
-    addPolyline(segs, traj_imu, kImuTraj, cfg.trajectory_width);
+    // trajectories (IMU trajectory is split where break_trajectory was set)
+    for (size_t k = 1; k < traj_imu.size(); k++)
+      if (!traj_break[k]) segs.push_back({traj_imu[k - 1], traj_imu[k], kImuTraj, cfg.trajectory_width});
     if (cfg.show_cam_trajectory)
       for (size_t c = 0; c < traj_cam.size(); c++)
         addPolyline(segs, traj_cam[c], kCamColor[c % 2], cfg.trajectory_width);
@@ -429,8 +431,8 @@ struct PoseVisualizer::Impl {
       entry(kAxisZ, "Z axis");
       entry(kImuTraj, "IMU trajectory");
       for (size_t c = 0; c < traj_cam.size(); c++) entry(kCamColor[c % 2], "cam" + std::to_string(c));
-      entry(kPreint, "IMU preintegration");
-      entry(kKeyframe, "keyframe", true);
+      if (!preint_paths.empty() || (have_last && last.has_preint)) entry(kPreint, "IMU preintegration");
+      if (!keyframes.empty()) entry(kKeyframe, "keyframe", true);
     }
     if (window_open) {
       text("drag: rotate   wheel / + -: zoom   f: follow" + std::string(follow ? " (on)" : " (off)") +
@@ -558,6 +560,7 @@ bool PoseVisualizer::addFrame(const VizFrame& f) {
   s.frame_count++;
 
   s.traj_imu.push_back(f.T_w_i.t);
+  s.traj_break.push_back(f.break_trajectory);
   if (s.traj_cam.size() < f.T_w_c.size()) s.traj_cam.resize(f.T_w_c.size());
   for (size_t c = 0; c < f.T_w_c.size(); c++) s.traj_cam[c].push_back(f.T_w_c[c].t);
   if (f.is_keyframe) s.keyframes.push_back(f.T_w_i.t);
